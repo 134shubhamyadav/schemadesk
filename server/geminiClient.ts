@@ -8,10 +8,7 @@ export function getGeminiClient(): GoogleGenAI {
     throw new Error('GEMINI_API_KEY is not configured in the server environment.');
   }
   if (!cachedClient) {
-    cachedClient = new GoogleGenAI({
-      apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
+    cachedClient = new GoogleGenAI({ apiKey });
   }
   return cachedClient;
 }

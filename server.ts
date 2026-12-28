@@ -192,9 +192,9 @@ app.delete('/api/console/sessions/:sourceId/:sessionId', (req, res) => {
 
 app.get('/api/console/practice-examples', (_req, res) => {
   const candidates = [
-    path.resolve(__dirname, 'public/assets/aistudio/practice_examples_bdf86bc1.json'),
-    path.resolve(process.cwd(), 'public/assets/aistudio/practice_examples_bdf86bc1.json'),
-    path.resolve(__dirname, '../public/assets/aistudio/practice_examples_bdf86bc1.json'),
+    path.resolve(__dirname, 'public/assets/practice/practice_examples_bdf86bc1.json'),
+    path.resolve(process.cwd(), 'public/assets/practice/practice_examples_bdf86bc1.json'),
+    path.resolve(__dirname, '../public/assets/practice/practice_examples_bdf86bc1.json'),
   ];
   for (const filePath of candidates) {
     if (fs.existsSync(filePath)) {
