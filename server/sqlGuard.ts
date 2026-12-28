@@ -28,8 +28,6 @@ const FORBIDDEN_KEYWORDS = [
   'NOTIFY',
   'UNLISTEN',
   'DISCARD',
-  'SECURITY',
-  'COMMENT',
   'CHECKPOINT',
   'EXPLAIN',
   'PG_SLEEP',
@@ -219,6 +217,14 @@ export function validateReadOnlySql(rawSql: string, maxLimit = 100): SqlValidati
     return { valid: false, sanitizedSql: '', error: 'SELECT INTO is not allowed.' };
   }
 
+  // Block COMMENT ON and SECURITY DEFINER/INVOKER without blocking columns named "comment" or "security"
+  if (/\bCOMMENT\s+ON\b/i.test(normalizedUpper)) {
+    return { valid: false, sanitizedSql: '', error: 'COMMENT ON statements are not allowed.' };
+  }
+  if (/\bSECURITY\s+(DEFINER|INVOKER)\b/i.test(normalizedUpper)) {
+    return { valid: false, sanitizedSql: '', error: 'SECURITY DEFINER/INVOKER clauses are not allowed.' };
+  }
+
   for (const kw of FORBIDDEN_KEYWORDS) {
     if (kw === 'INTO') continue;
     const re = new RegExp(`\\b${kw}\\b`, 'i');
@@ -248,8 +254,16 @@ export function validateReadOnlySql(rawSql: string, maxLimit = 100): SqlValidati
   }
 
   // Append LIMIT if no top-level LIMIT clause exists to protect latency and memory
-  const hasLimit = /\bLIMIT\s+(\d+|ALL)\b/i.test(normalizedUpper);
-  const safeSql = hasLimit
+  let depth = 0;
+  let topLevelSql = '';
+  for (let i = 0; i < normalizedUpper.length; i++) {
+    const c = normalizedUpper[i];
+    if (c === '(') depth++;
+    else if (c === ')') depth = Math.max(0, depth - 1);
+    else if (depth === 0) topLevelSql += c;
+  }
+  const hasTopLevelLimit = /\bLIMIT\s+(\d+|ALL)\b/i.test(topLevelSql);
+  const safeSql = hasTopLevelLimit
     ? withoutTrailingSemicolon
     : `${withoutTrailingSemicolon} LIMIT ${maxLimit}`;
 

@@ -276,6 +276,25 @@ export function PlaygroundView({ schema, onOpenConnect }: PlaygroundViewProps) {
                 Try short messages, typos, Hinglish, calculations, policy checks, follow-ups like
                 &ldquo;and in blue?&rdquo;, or questions not in the data to verify hand-offs.
               </p>
+              <div className="mt-5 flex max-w-lg flex-wrap justify-center gap-2">
+                {[
+                  schema.policyTables.length > 0
+                    ? 'What policies or rules are listed?'
+                    : `What tables are available in ${schema.databaseName}?`,
+                  'List your locations or branches',
+                  'What are your lowest-priced available options?',
+                  'Can you give me a customer phone number?',
+                ].map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    onClick={() => void sendMessage(prompt)}
+                    className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-800"
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 

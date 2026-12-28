@@ -51,4 +51,34 @@ export async function withRetry<T>(
   throw lastError;
 }
 
-export const PRIMARY_MODEL = 'gemini-helium';
+export const PRIMARY_MODEL =
+  process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
+
+export async function generateStructuredJson(params: {
+  prompt: string;
+  systemInstruction?: string;
+  schema: Record<string, unknown>;
+  model?: string;
+  attempts?: number;
+  signal?: AbortSignal;
+}): Promise<string> {
+  const ai = getGeminiClient();
+  const model = params.model || PRIMARY_MODEL;
+  const response = await withRetry(
+    () =>
+      ai.models.generateContent({
+        model,
+        contents: params.prompt,
+        config: {
+          systemInstruction: params.systemInstruction,
+          responseMimeType: 'application/json',
+          responseJsonSchema: params.schema,
+          temperature: 0,
+        },
+      }),
+    params.attempts ?? 2,
+    300,
+    params.signal
+  );
+  return response.text || '';
+}

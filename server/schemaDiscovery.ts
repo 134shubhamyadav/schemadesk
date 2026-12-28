@@ -4,12 +4,22 @@ import type { ColumnInfo, DiscoveredSchema, ForeignKeyInfo, TableInfo } from './
 
 const EXCLUDED_SCHEMAS = `('pg_catalog', 'information_schema', 'pg_toast')`;
 
-function isLikelyCategorical(col: ColumnInfo): boolean {
+function isLikelyCategorical(col: ColumnInfo, table: TableInfo): boolean {
   const dt = col.dataType.toLowerCase();
   const udt = col.udtName.toLowerCase();
   const name = col.name.toLowerCase();
 
   if (col.isPii || col.isPrimaryKey) return false;
+
+  // On small non-person lookup tables (e.g. stores, branches, categories), sampling name/title
+  // lets the planner know exact spellings immediately without wasting a SQL round.
+  const isSmallLookup = table.estimatedRows > 0 && table.estimatedRows <= 25 && !table.isPersonEntity;
+  if (isSmallLookup && (dt.includes('character') || dt === 'text' || udt === 'citext')) {
+    if (/(name|title|city|state|region|status|type|mode|tier|category|cat|group|class|level|off|day|colour|color|size|material|kind|brand|unit|plan|role|channel|dept|department|zone|branch|store|location)/.test(name)) {
+      return true;
+    }
+  }
+
   if (/(id|_id|sku|code|uuid|hash|url|uri|link|text|desc|note|comment|body|message|name|title|address|policy_text)/.test(name) && !/(status|type|mode|tier|category|cat|group|class|level|grade|state|city|region|country|off|day|colour|color|size|material|kind|gender|brand|unit|plan|role|channel|department|dept|specialty|cuisine|room_type|fuel|transmission|format|language|currency|payment)/.test(name)) {
     return false;
   }
@@ -292,18 +302,16 @@ export async function discoverDatabaseSchema(
     }
 
     // Fill exact counts for small/medium tables where pg_class.reltuples may be 0 (e.g. freshly loaded DB before ANALYZE)
-    await Promise.all(
-      tables.slice(0, 40).map(async (t) => {
-        if (t.estimatedRows > 500) return;
-        const fq = `${quoteIdent(t.schema)}.${quoteIdent(t.name)}`;
-        try {
-          const cntRes = await client.query<{ cnt: string }>(`SELECT COUNT(*)::text AS cnt FROM ${fq}`);
-          t.estimatedRows = Number(cntRes.rows[0]?.cnt ?? t.estimatedRows);
-        } catch {
-          // Ignore individual table count failures (e.g., permission denied on a view)
-        }
-      })
-    );
+    for (const t of tables.slice(0, 40)) {
+      if (t.estimatedRows > 500) continue;
+      const fq = `${quoteIdent(t.schema)}.${quoteIdent(t.name)}`;
+      try {
+        const cntRes = await client.query<{ cnt: string }>(`SELECT COUNT(*)::text AS cnt FROM ${fq}`);
+        t.estimatedRows = Number(cntRes.rows[0]?.cnt ?? t.estimatedRows);
+      } catch {
+        // Ignore individual table count failures (e.g., permission denied on a view)
+      }
+    }
 
     // Infer implicit relationships if explicit FK constraints are missing
     const inferredFks = inferImplicitRelationships(tables, explicitFks);
@@ -335,12 +343,12 @@ export async function discoverDatabaseSchema(
           /(text|desc|detail|body|answer|value|rule|policy|content|note|info|summary)/.test(c.name.toLowerCase())
       );
 
-      if (t.estimatedRows > 0 && t.estimatedRows <= 30 && !t.isPersonEntity && (nameHintsPolicy || hasLongTextCol)) {
+      if (t.estimatedRows > 0 && t.estimatedRows <= 50 && !t.isPersonEntity && (nameHintsPolicy || hasLongTextCol)) {
         try {
           const safeCols = t.columns.filter((c) => !c.isPii).map((c) => quoteIdent(c.name));
           if (safeCols.length > 0) {
             const sampleRes = await client.query(
-              `SELECT ${safeCols.join(', ')} FROM ${fq} LIMIT 30`
+              `SELECT ${safeCols.join(', ')} FROM ${fq} LIMIT 50`
             );
             const avgTextLen = sampleRes.rows.reduce((acc, row) => {
               const len = Object.values(row).reduce<number>(
@@ -364,8 +372,8 @@ export async function discoverDatabaseSchema(
       // Skip sampling huge tables (> 250k rows) to keep /connect well under 60s
       if (t.estimatedRows === 0 || t.estimatedRows > 250000) continue;
 
-      // Sample low-cardinality categorical values (cap at 10 columns per table)
-      const catCols = t.columns.filter((c) => isLikelyCategorical(c) && !t.isPolicyLike).slice(0, 10);
+      // Sample low-cardinality categorical values (cap at 12 columns per table)
+      const catCols = t.columns.filter((c) => isLikelyCategorical(c, t) && !t.isPolicyLike).slice(0, 12);
       for (const col of catCols) {
         try {
           const cIdent = quoteIdent(col.name);
@@ -400,7 +408,7 @@ export async function discoverDatabaseSchema(
           if (maxD) {
             col.maxValue = maxD;
             // Track latest observed past/current date (ignore far-future promised dates > 30 days ahead of max real activity)
-            if (/(order|delivered|paid|created|booked|invoice|txn|transaction|visit|updated|restocked|opened|launched)/.test(col.name.toLowerCase())) {
+            if (/(order|delivered|shipped|closed|completed|paid|created|booked|invoice|txn|transaction|visit|updated|restocked|opened|launched|event_date|recorded|published)/.test(col.name.toLowerCase())) {
               if (!latestDataDate || maxD > latestDataDate) {
                 latestDataDate = maxD;
               }
@@ -481,7 +489,7 @@ export function formatSchemaForPrompt(schema: DiscoveredSchema): string {
 
     if (t.isPolicyLike && t.referenceRows && t.referenceRows.length > 0) {
       lines.push(`  CONTENTS OF ${t.fullName}:`);
-      for (const row of t.referenceRows.slice(0, 25)) {
+      for (const row of t.referenceRows.slice(0, 35)) {
         lines.push(`    ${JSON.stringify(row)}`);
       }
     }

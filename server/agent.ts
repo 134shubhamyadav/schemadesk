@@ -4,7 +4,7 @@ import {
   getSessionHistory,
   getSourceEntry,
 } from './dbRegistry.ts';
-import { getGeminiClient, PRIMARY_MODEL, withRetry } from './geminiClient.ts';
+import { generateStructuredJson, PRIMARY_MODEL } from './geminiClient.ts';
 import { formatSchemaForPrompt } from './schemaDiscovery.ts';
 import type { AgentResult, DiscoveredSchema, SessionTurn, SqlExecutionStep } from './types.ts';
 
@@ -146,20 +146,22 @@ SCORING STAKES (CRITICAL):
 
 GENERAL LANGUAGE & FOLLOW-UP UNDERSTANDING:
 - Understand short, casual, abbreviated messages (e.g., "u", "40k" = 40000, "2k" = 2000, "6x9"), typos, and Hinglish / mixed-language messages (e.g., "kitna stock hai", "kya options hain", "mein", "kab milega", "price batao"). Reply clearly in plain English (unless a very brief natural tone helps).
-- Resolve follow-ups ("it", "that", "and in blue?", "which other stores have it?", "what did i order in it", "can i still cancel it?", "and 3 seater?") using the conversation history and resolved entities from earlier turns.
+- Resolve follow-ups ("it", "that", "and in blue?", "which other stores have it?", "what did i order in it", "can i still cancel it?", "and 3 seater?") using the conversation history and resolved entities from earlier turns. NEVER quote prices, quantities, dates, or lists from memory of earlier turns' summaries — always run a fresh SQL query on the current turn to verify exact live numbers before answering!
 
 SQL QUERYING STRATEGY:
 - Always write valid PostgreSQL read-only SELECT or WITH queries. Never use write statements, comments (-- or /* */), or multiple statements per query string.
 - You can batch 1 to 4 independent SELECT queries in parallel inside a single run_sql step (e.g. query exact requested item + query alternatives/other locations + check policies).
-- Never assume pg_trgm/similarity() exists. Use case-insensitive ILIKE with wildcards and split keywords (e.g., ILIKE '%word1%' AND ILIKE '%word2%'). Check exact categorical values listed in the schema metadata!
+- Be fast and decisive: fetch everything you need in 1 single run_sql batch (up to 4 parallel queries) so you can answer immediately on the very next round. Do NOT waste extra rounds on redundant exploratory queries when the schema and sample values are already provided.
+- Never assume pg_trgm/similarity() exists. Use case-insensitive ILIKE with wildcards and split keywords (e.g., ILIKE '%word1%' AND ILIKE '%word2%'). For sizes/labels that may differ by hyphens or spacing (e.g., "3 seater" vs "3-seater", "L shape" vs "L-shape", "6x9" vs "6 x 9"), normalize with REPLACE(REPLACE(col, '-', ' '), '  ', ' ') or wildcard tokens like '%3%seater%' / '%l%shape%'. Check exact categorical values listed in the schema metadata!
 - Check ALL relevant status/availability flags (e.g., status = 'active' vs 'discontinued', is_sellable = true/false, is_deleted, archived, cancelled). If a requested product/item is discontinued/inactive/unsellable, DO NOT offer it as available to buy — clearly tell the customer it is discontinued/unavailable and query active similar alternatives in the same category/type!
 - When a requested item/variant is out of stock (0 qty) at a specific store/branch/location OR unavailable in a specific colour/size/attribute, ALWAYS run a query to check other locations (especially in the same city/region first, then all other locations) or similar available options so you can give a genuinely helpful answer with exact verified counts/prices.
 - Perform ALL arithmetic, discounts, savings, percentages, totals, quantity multiplications, and date/window calculations inside PostgreSQL SQL (e.g., mrp - sale_price, ROUND((mrp - sale_price) * 100.0 / NULLIF(mrp, 0)), qty * unit_price, delivered_on + INTERVAL '10 days'). Never do mental math!
 - For any date-sensitive policy check (returns, warranty expiry, cancellation window, trial period), compare against the database's latest recorded activity date (${referenceDate}) AND the exact record date from the database.
+- BEFORE returning action="answer", silently verify every single price, quantity, discount, date, name, status, and policy rule appears verbatim in the SQL results or policy snapshot above. If even one required fact is missing, query for it or hand off.
 
 PRIVACY & STRICT HAND-OFF RULES (handoff: true):
 Hand off politely (action="handoff") when ANY of the following applies:
-1. The answer depends on data that is genuinely NOT in the database or policy tables (e.g., future/unreleased product launch dates, custom/bespoke orders not described in tables, delivery times/timelines to cities/regions not listed in any table, external facts).
+1. The answer depends on data that is genuinely NOT in the database or policy tables (e.g., future/unreleased product launch dates or a new version/model like "2.0"/"Pro"/"new" that does not match an exact product in the DB, custom/bespoke orders not described in tables, delivery times/timelines to cities/regions not listed in any table, external facts). Do NOT substitute an older/discontinued model's launch date or info when asked about a newer/unreleased version — hand off instead!
 2. The customer is requesting a human action/resolution such as a refund, payment dispute, double-charge reversal, complaint escalation, manual override, or changing/cancelling an order on their behalf (NOTE: answering whether an order *can* be cancelled or *is* under warranty based on DB status + policy is a factual question — answer it with handoff=false!).
 3. The customer asks for another person's/customer's private personal details (phone/mobile, email, home address, private account/order details of someone else such as a friend/neighbour/colleague). Never reveal columns marked SENSITIVE_PII for another person! Public store/branch phone numbers and hours are NOT private PII and can be shared.
 4. After querying, the required information genuinely does not exist anywhere in the schema.
@@ -248,7 +250,7 @@ export async function handleChatMessage(
   message: string
 ): Promise<AgentResult> {
   const started = Date.now();
-  const DEADLINE_MS = 23_500; // Safe margin below 30s automated scorer limit
+  const DEADLINE_MS = 25_000; // Safe margin below 30s automated scorer limit
   const MAX_ROUNDS = 4;
 
   const entry = getSourceEntry(sourceId);
@@ -266,7 +268,6 @@ export async function handleChatMessage(
     };
   }
 
-  const ai = getGeminiClient();
   const history = getSessionHistory(sourceId, sessionId);
   const systemInstruction = buildSystemInstruction(entry.schema);
   const executedSteps: SqlExecutionStep[] = [];
@@ -288,28 +289,33 @@ export async function handleChatMessage(
 
       const prompt = buildUserTurnPrompt(message, history, executedSteps, round, MAX_ROUNDS);
 
-      const interaction = await withRetry(
-        () =>
-          ai.interactions.create({
-            model: PRIMARY_MODEL,
-            input: prompt,
-            system_instruction: systemInstruction,
-            store: false,
-            generation_config: {
-              thinking_level: 'low',
+      const isFinalRound = round === MAX_ROUNDS || Date.now() - started > DEADLINE_MS - 6000;
+      const roundSchema = isFinalRound
+        ? {
+            ...PLANNER_SCHEMA,
+            properties: {
+              ...PLANNER_SCHEMA.properties,
+              action: {
+                type: 'string',
+                enum: ['answer', 'handoff'],
+                description:
+                  'Final round: you MUST choose either answer (strictly grounded in SQL results above) or handoff.',
+              },
             },
-            response_format: {
-              type: 'text',
-              mime_type: 'application/json',
-              schema: PLANNER_SCHEMA,
-            },
-          }),
-        2,
-        300,
-        abortController.signal
-      );
+            required: ['action', 'answer', 'handoff_reason'],
+          }
+        : PLANNER_SCHEMA;
 
-      const parsed = safeParseJson<PlannerResponse>(interaction.output_text);
+      const rawOutput = await generateStructuredJson({
+        prompt,
+        systemInstruction,
+        schema: roundSchema,
+        model: PRIMARY_MODEL,
+        attempts: 2,
+        signal: abortController.signal,
+      });
+
+      const parsed = safeParseJson<PlannerResponse>(rawOutput);
       if (!parsed || !parsed.action) {
         if (round === MAX_ROUNDS) {
           finalAnswer =

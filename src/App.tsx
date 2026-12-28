@@ -14,12 +14,16 @@ export default function App() {
   const [isConnectOpen, setIsConnectOpen] = useState(false);
   const [schema, setSchema] = useState<DiscoveredSchema | null>(null);
   const [appUrl, setAppUrl] = useState('');
+  const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
 
   useEffect(() => {
     fetch('/api/console/meta')
       .then((r) => r.json())
       .then(async (data) => {
         if (data.appUrl) setAppUrl(data.appUrl);
+        if (typeof data.geminiConfigured === 'boolean') {
+          setGeminiConfigured(data.geminiConfigured);
+        }
         if (Array.isArray(data.sources) && data.sources.length > 0) {
           const latest = data.sources[data.sources.length - 1];
           const sRes = await fetch(`/api/console/sources/${encodeURIComponent(latest.sourceId)}/schema`);
@@ -107,6 +111,14 @@ export default function App() {
           );
         })}
       </nav>
+
+      {/* API key missing banner */}
+      {geminiConfigured === false && (
+        <div className="border-b border-amber-200 bg-amber-50 px-6 py-2 text-center text-xs text-amber-900">
+          <span className="font-semibold">GEMINI_API_KEY</span> is not set in the server environment. Add it to{' '}
+          <span className="font-mono">schemadesk/.env</span> and restart to enable live chat responses.
+        </div>
+      )}
 
       {/* Main view */}
       {activeTab === 'playground' && (

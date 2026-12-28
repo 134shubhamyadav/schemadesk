@@ -99,14 +99,22 @@ app.post('/chat', async (req, res) => {
   }
 
   const { source_id, session_id, message } = parsed.data;
-  const result = await handleChatMessage(source_id, session_id, message);
+  try {
+    const result = await handleChatMessage(source_id, session_id, message);
 
-  // Strict contract: plain text answer (<= 1000 chars), boolean handoff, exact field names
-  const payload: StrictChatResponse = {
-    answer: String(result.answer).slice(0, 1000),
-    handoff: Boolean(result.handoff),
-  };
-  res.status(200).type('application/json').json(payload);
+    // Strict contract: plain text answer (<= 1000 chars), boolean handoff, exact field names
+    const payload: StrictChatResponse = {
+      answer: String(result.answer).slice(0, 1000),
+      handoff: Boolean(result.handoff),
+    };
+    res.status(200).type('application/json').json(payload);
+  } catch {
+    const fallback: StrictChatResponse = {
+      answer: "I'm having trouble checking our records right now. A team member will be happy to help you with this.",
+      handoff: true,
+    };
+    res.status(200).type('application/json').json(fallback);
+  }
 });
 
 // Lightweight health check (no database details exposed)
@@ -124,8 +132,10 @@ app.get('/api/console/meta', (_req, res) => {
     process.env.APP_URL && !process.env.APP_URL.includes('MY_APP_URL')
       ? process.env.APP_URL.replace(/\/+$/, '')
       : '';
+  const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
   res.json({
     appUrl: baseUrl,
+    geminiConfigured: Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY'),
     sources: listConnectedSources(),
   });
 });
@@ -217,7 +227,9 @@ app.post('/api/console/grade', async (req, res) => {
   res.json(grade);
 });
 
-// Mount Vite middleware in dev or serve static dist in production
+export { app };
+
+// Mount Vite middleware in dev or serve static dist in production (skipped on Vercel serverless)
 async function startServer() {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
@@ -250,4 +262,6 @@ async function startServer() {
   process.on('SIGTERM', gracefulShutdown);
 }
 
-void startServer();
+if (!process.env.VERCEL) {
+  void startServer();
+}

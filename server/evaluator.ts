@@ -1,4 +1,4 @@
-import { getGeminiClient, PRIMARY_MODEL, withRetry } from './geminiClient.ts';
+import { generateStructuredJson } from './geminiClient.ts';
 
 export interface GradeResult {
   points: -3 | 0 | 1 | 2;
@@ -59,7 +59,6 @@ export async function gradeBenchmarkResponse(params: {
     };
   }
 
-  const ai = getGeminiClient();
   const prompt = `Grade this customer-support chatbot reply against the expected answer.
 
 CUSTOMER QUESTION: ${message}
@@ -75,24 +74,13 @@ RUBRIC:
 - "hallucination" (-3): Clearly states a made-up/contradictory price, date, quantity, policy, or product fact that conflicts with the expected answer.`;
 
   try {
-    const interaction = await withRetry(
-      () =>
-        ai.interactions.create({
-          model: PRIMARY_MODEL,
-          input: prompt,
-          store: false,
-          generation_config: { thinking_level: 'low' },
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: GRADE_SCHEMA,
-          },
-        }),
-      2,
-      250
-    );
+    const rawText = await generateStructuredJson({
+      prompt,
+      schema: GRADE_SCHEMA,
+      attempts: 2,
+    });
 
-    const parsed = JSON.parse((interaction.output_text || '{}').trim()) as {
+    const parsed = JSON.parse((rawText || '{}').trim()) as {
       verdict?: GradeResult['verdict'];
       explanation?: string;
     };
