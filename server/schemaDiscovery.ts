@@ -2,7 +2,7 @@ import type { Pool } from 'pg';
 import { isPersonEntityTable, isPiiColumnName, quoteIdent } from './sqlGuard.ts';
 import type { ColumnInfo, DiscoveredSchema, ForeignKeyInfo, TableInfo } from './types.ts';
 
-const EXCLUDED_SCHEMAS = `('pg_catalog', 'information_schema', 'pg_toast')`;
+const EXCLUDED_SCHEMAS = `('pg_catalog', 'information_schema', 'pg_toast', 'auth', 'extensions', 'graphql', 'graphql_public', 'net', 'pgbouncer', 'realtime', 'storage', 'supabase_functions', 'supabase_migrations', 'vault', 'cron', 'pgsodium', 'pgsodium_masks')`;
 
 function isLikelyCategorical(col: ColumnInfo, table: TableInfo): boolean {
   const dt = col.dataType.toLowerCase();
