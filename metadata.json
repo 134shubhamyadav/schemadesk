@@ -1,0 +1,6 @@
+{
+  "name": "SchemaDesk",
+  "description": "Schema-agnostic PostgreSQL customer-support chatbot API and accuracy evaluation console built for the Ekam AI Build Sprint.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
