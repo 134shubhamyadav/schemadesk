@@ -35,17 +35,17 @@ export function SchemaView({ schema, onOpenConnect }: SchemaViewProps) {
     return (
       <div className="mx-auto flex max-w-3xl flex-col items-center justify-center px-6 py-24 text-center">
         <Database className="mb-4 h-8 w-8 text-slate-400" aria-hidden="true" />
-        <h2 className="text-lg font-semibold text-slate-900">No database connected yet</h2>
+        <h2 className="text-lg font-semibold text-slate-900">Your data map will appear here</h2>
         <p className="mt-2 max-w-md text-sm text-slate-600">
-          Connect any PostgreSQL database to inspect the tables, columns, inferred relationships,
-          categorical samples, policy snapshots, and privacy flags discovered automatically.
+          Connect your business database to see the products, branches, policies, and privacy-protected
+          customer fields SchemaDesk detects automatically.
         </p>
         <button
           type="button"
           onClick={onOpenConnect}
           className="mt-6 rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
         >
-          Connect Database
+          Connect Your Database
         </button>
       </div>
     );

@@ -170,17 +170,17 @@ export function BenchmarkView({ schema, onOpenConnect }: BenchmarkViewProps) {
     return (
       <div className="mx-auto flex max-w-3xl flex-col items-center justify-center px-6 py-24 text-center">
         <Database className="mb-4 h-8 w-8 text-slate-400" aria-hidden="true" />
-        <h2 className="text-lg font-semibold text-slate-900">Connect a database to run the benchmark</h2>
+        <h2 className="text-lg font-semibold text-slate-900">Check answer accuracy before going live</h2>
         <p className="mt-2 max-w-md text-sm text-slate-600">
-          The 30-case practice suite runs directly against your live connected PostgreSQL database
-          using the exact Ekam AI Build Sprint rubric (+2 / +1 / 0 / -3).
+          Connect your database to run 30 realistic customer questions—including follow-ups, casual
+          typing, Hinglish, and safe hand-offs—and review every answer side by side.
         </p>
         <button
           type="button"
           onClick={onOpenConnect}
           className="mt-6 rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
         >
-          Connect Database
+          Connect Your Database
         </button>
       </div>
     );
